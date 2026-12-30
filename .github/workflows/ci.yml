@@ -7,7 +7,7 @@ on:
 
 env:
   COMPOSE_PROJECT_NAME: app_ci
-  REGISTRY: ghcr.io
+  IMAGE_NAME: docker-ci-lab
 
 jobs:
   lint-and-test:
@@ -56,21 +56,20 @@ jobs:
     needs: [lint-and-test, validate-infra]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v4
-      - name: Log in to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login $REGISTRY -u ${{ github.actor }} --password-stdin
-      - name: Build and push images
+      - name: Build images tagged with commit SHA
         run: |
-          REPO=${GITHUB_REPOSITORY,,}
           for service in backend frontend; do
-            IMAGE=$REGISTRY/$REPO-$service:${{ github.sha }}
-            docker build -f $service/deployment/Dockerfile -t $IMAGE $service
-            docker push $IMAGE
+            docker build -f $service/deployment/Dockerfile -t $IMAGE_NAME-$service:${{ github.sha }} $service
           done
+      - name: Save images to archive
+        run: docker save $IMAGE_NAME-backend:${{ github.sha }} $IMAGE_NAME-frontend:${{ github.sha }} | gzip > images.tar.gz
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-images-${{ github.sha }}
+          path: images.tar.gz
 
   release:
     needs: build
