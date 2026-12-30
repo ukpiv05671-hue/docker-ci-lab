@@ -1,0 +1,53 @@
+name: CI Pipeline (App + Nginx & Compose)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  COMPOSE_PROJECT_NAME: app_ci
+  REGISTRY: ghcr.io
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [backend, frontend]
+        node-version: [20, 22]
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ matrix.service }}/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint --if-present
+      - name: Test
+        run: npm test --if-present
+      - name: Build
+        run: npm run build
+
+  validate-infra:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_DB: appdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yaml
+        run: docker compose config -q && echo "docker compose config OK"
+      - name: Generate temporary certificate
+        run: |
+          mkdir -p nginx/certs
+          openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
+            -keyout nginx/certs/localhost.key \
+            -out nginx/certs/localhost.crt \
