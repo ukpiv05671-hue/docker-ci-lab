@@ -48,6 +48,34 @@ jobs:
       - name: Generate temporary certificate
         run: |
           mkdir -p nginx/certs
-          openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
-            -keyout nginx/certs/localhost.key \
-            -out nginx/certs/localhost.crt \
+          openssl req -x509 -nodes -days 1 -newkey rsa:2048 -keyout nginx/certs/localhost.key -out nginx/certs/localhost.crt -subj "/CN=localhost"
+      - name: Validate nginx.conf
+        run: docker run --rm --add-host web:127.0.0.1 -v "$PWD/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" -v "$PWD/nginx/certs:/etc/nginx/certs:ro" nginx:alpine nginx -t
+
+  build:
+    needs: [lint-and-test, validate-infra]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login $REGISTRY -u ${{ github.actor }} --password-stdin
+      - name: Build and push images
+        run: |
+          REPO=${GITHUB_REPOSITORY,,}
+          for service in backend frontend; do
+            IMAGE=$REGISTRY/$REPO-$service:${{ github.sha }}
+            docker build -f $service/deployment/Dockerfile -t $IMAGE $service
+            docker push $IMAGE
+          done
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Prepare release
+        run: echo "Release ${{ github.sha }} approved"
